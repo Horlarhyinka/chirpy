@@ -22,6 +22,14 @@ type apiConfig struct {
 	Platform string
 }
 
+type Chirp struct {
+	ID string `json:"id"`
+	Body string `json:"body"`
+	UserId string `json:"user_id"`
+	CreatedAt string `json:"created_at"`
+	UpdatedAt string `json:"updated_at"`
+}
+
 func (conf *apiConfig) middlewareMetricsInc(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conf.FileserverHits.Add(1)
@@ -51,6 +59,55 @@ func GetHits(cfg *apiConfig) func(http.ResponseWriter, *http.Request) {
 		res.Header().Add("Content-Type", "text/html; charset=utf-8")
 		res.WriteHeader(200)
 		res.Write([]byte(body))
+	}
+}
+
+func HandleGetChirps(cfg *apiConfig) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request){
+		chirps, err := cfg.Db.GetAllChirps(r.Context()); if err != nil {
+			if err == sql.ErrNoRows{
+				respondWithJSON(w, 200, []Chirp{})
+				return
+			}
+			respondWithError(w, 500, "Internal server error")
+			return
+		}
+		chirpsResponse := make([]Chirp, len(chirps))
+		for i, ch := range chirps {
+			chirpsResponse[i] =  Chirp{
+				ID: ch.ID.String(),
+				UserId: ch.UserID.String(),
+				Body: ch.Body,
+				CreatedAt: ch.CreatedAt.Time.String(),
+				UpdatedAt: ch.UpdatedAt.Time.String(),
+			}
+		}
+		respondWithJSON(w, 200, chirpsResponse)
+	}
+}
+
+func HandleGetChirp(cfg *apiConfig) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+		chirpId, err := uuid.Parse(r.PathValue("chirpID")); if err != nil {
+			respondWithError(w, 400, "Invalid chirp ID")
+			return
+		}
+		chirp, err := cfg.Db.GetChirpById(r.Context(), chirpId); if err != nil {
+			if err == sql.ErrNoRows {
+				respondWithError(w, 404, "Chirp not found")
+				return
+			}
+			respondWithError(w, 500, "Internal server error")
+			return
+		}
+		data := Chirp{
+			ID: chirp.ID.String(),
+			UserId: chirp.UserID.String(),
+			Body: chirp.Body,
+			CreatedAt: chirp.CreatedAt.Time.String(),
+			UpdatedAt: chirp.UpdatedAt.Time.String(),
+		}
+		respondWithJSON(w, 200, data)
 	}
 }
 
@@ -228,13 +285,7 @@ func HandleCreateChirp(cfg *apiConfig)func (http.ResponseWriter, *http.Request){
 			respondWithError(w, 500, "internal server error")
 			return
 		}
-		resParam := struct{
-			ID string `json:"id"`
-			Body string `json:"body"`
-			UserId string `json:"user_id"`
-			CreatedAt string `json:"created_at"`
-			UpdatedAt string `json:"updated_at"`
-		}{
+		resParam := Chirp{
 			ID: newChirp.ID.String(),
 			Body: newChirp.Body,
 			UserId: newChirp.UserID.String(),
@@ -261,7 +312,9 @@ func main() {
 		Db: dbQueries,
 		Platform: os.Getenv("PLATFORM"),
 	}
+	mux.Handle("GET /api/chirps/{chirpID}", http.HandlerFunc(HandleGetChirp(&apiConfig)))
 	mux.Handle("POST /api/chirps", http.HandlerFunc(HandleCreateChirp(&apiConfig)))
+	mux.Handle("GET /api/chirps", http.HandlerFunc(HandleGetChirps(&apiConfig)))
 	mux.Handle("POST /api/users", http.HandlerFunc(HandleCreateUser(&apiConfig)))
 	mux.Handle("GET /api/healthz", http.HandlerFunc(ReadinessHandler))
 	mux.Handle("GET /admin/metrics", http.HandlerFunc(GetHits(&apiConfig)))
