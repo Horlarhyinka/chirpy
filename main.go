@@ -30,6 +30,13 @@ type Chirp struct {
 	UpdatedAt string `json:"updated_at"`
 }
 
+type User struct{
+	Email string `json:"email"`
+	CreatedAt string `json:"created_at"`
+	UpdatedAt string `json:"updated_at"`
+	ID string `json:"id"`
+}
+
 func (conf *apiConfig) middlewareMetricsInc(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conf.FileserverHits.Add(1)
@@ -230,12 +237,7 @@ func HandleCreateUser(s *apiConfig)func (http.ResponseWriter, *http.Request){
 			respondWithError(w, 500, "Failed to create user")
 			return
 		}
-		resParam := struct{
-			Email string `json:"email"`
-			CreatedAt string `json:"created_at"`
-			UpdatedAt string `json:"updated_at"`
-			ID string `json:"id"`
-		}{
+		resParam := User{
 			Email: user.Email,
 			CreatedAt: user.CreatedAt.Time.String(),
 			UpdatedAt: user.UpdatedAt.Time.String(),
