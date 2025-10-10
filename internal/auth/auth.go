@@ -71,13 +71,8 @@ func HandleCreateUser(s *config.ApiConfig)func (http.ResponseWriter, *http.Reque
 			util.RespondWithError(w, 500, "Failed to create user")
 			return
 		}
-		resParam := util.User{
-			Email: user.Email,
-			CreatedAt: user.CreatedAt.Time.String(),
-			UpdatedAt: user.UpdatedAt.Time.String(),
-			ID: user.ID.String(),
-		}
-		util.RespondWithJSON(w, 201, resParam)
+		resParam := util.ParseUser(user)
+		util.RespondWithJSON(w, 201, *resParam)
 		
 	}
 }
@@ -169,6 +164,7 @@ func HandleUserLogin(s *config.ApiConfig) func(http.ResponseWriter, *http.Reques
 			UpdatedAt: user.UpdatedAt.Time.String(),
 			Token: token,
 			RefreshToken: refreshToken.Token,
+			IsChirpyRed: user.IsChirpyRed,
 		}
 		util.RespondWithJSON(w, 200, resData)
 
@@ -241,5 +237,42 @@ func HandleRevokeToken(conf *config.ApiConfig) func(http.ResponseWriter, *http.R
 			Message: "Token revoked",
 		}
 		util.RespondWithJSON(w, 204, data)
+	}
+}
+
+func HandleUpdateUser(conf *config.ApiConfig) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+		userPointer, err := conf.GetUserFromRequestCtx(r); if err != nil {
+			util.RespondWithError(w, 402, "Authentication failed")
+			return
+		}
+		reqBody := struct{
+			Email string `json:"email"`
+			Password string `json:"password"`
+		}{}
+		defer r.Body.Close()
+
+		decoder := json.NewDecoder(r.Body)
+		err = decoder.Decode(&reqBody); if err != nil {
+			util.RespondWithError(w, 500, "Internal server error")
+			return
+		}
+		user := *userPointer
+		userUUID, _ := uuid.Parse(user.ID)
+		hashedPassword, err := util.HashPassword(reqBody.Password); if err != nil {
+			util.RespondWithError(w, 401, "Authentication failed. Password is invalid")
+			return
+		}
+		updateUserParam := database.UpdateUserParams{
+			ID: userUUID,
+			Email: reqBody.Email,
+			HashedPassword: hashedPassword,
+		}
+		updatedUser, err := conf.Db.UpdateUser(r.Context(), updateUserParam); if err != nil{
+			util.RespondWithError(w, 500, "Internal server error")
+			return
+		}
+		data := util.ParseUser(updatedUser)
+		util.RespondWithJSON(w, 200, *data)
 	}
 }

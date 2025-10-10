@@ -9,11 +9,14 @@ SELECT * FROM chirps ORDER BY created_at ASC;
 SELECT * FROm chirps OFFSET (($1 - 1)*$2) LIMIT $2;
 
 -- name: GetUserChirps :many
-SELECT * FROM chirps WHERE user_id = $1;
+SELECT * FROM chirps WHERE user_id = $1 ORDER BY created_at ASC;
 
 -- name: GetPaginatedUserChirps :many
 SELECT * FROM chirps WHERE user_id = $1 OFFSET (($2 - 1) * $3) LIMIT $3;
 
 -- name: GetChirpById :one
 SELECT * FROM chirps WHERE id = $1;
+
+-- name: DeleteChirp :execresult
+DELETE FROM chirps WHERE id = $1;
 

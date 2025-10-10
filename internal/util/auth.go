@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"strings"
@@ -72,18 +73,8 @@ func VerifyJWT(tokenString string) (string, error) {
 }
 
 func GetBearerToken(h http.Header) (string, error){
-	authHeader := h.Get("Authorization")
-	if authHeader == ""{
-		return "", errors.New("auth token not found")
-	}
-	splitted := strings.Fields(authHeader)
-	if len(splitted) < 2 {
-		return "", errors.New("invalid auth token")
-	}
-	if splitted[0] != "Bearer" {
-		return "", errors.New("bearer token is not provided")
-	}
-	return splitted[1], nil
+	key, err := GetApiKey(h, "Bearer")
+	return key, err
 }
 
 func GenerateRefreshToken() (string, error){
@@ -93,4 +84,20 @@ func GenerateRefreshToken() (string, error){
 	}
 	encoded := hex.EncodeToString(randBytes)
 	return encoded, nil
+}
+
+
+func GetApiKey(h http.Header, sub string) (string, error) {
+	authHeader := h.Get("Authorization")
+	if authHeader == ""{
+		return "", errors.New("auth token not found")
+	}
+	splitted := strings.Fields(authHeader)
+	if len(splitted) < 2 {
+		return "", errors.New("invalid auth token")
+	}
+	if splitted[0] != sub {
+		return "", fmt.Errorf("%s token not provided", sub)
+	}
+	return splitted[1], nil
 }

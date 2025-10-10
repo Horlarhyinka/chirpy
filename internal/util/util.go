@@ -1,8 +1,10 @@
 package util
 
 import (
-	"net/http"
 	"encoding/json"
+	"net/http"
+
+	"github.com/Horlarhyinka/chirpy/internal/database"
 )
 
 
@@ -21,6 +23,27 @@ type User struct{
 	ID string `json:"id"`
 	Token string `json:"token"`
 	RefreshToken string `json:"refresh_token"`
+	IsChirpyRed bool `json:"is_chirpy_red"`
+}
+
+func ParseUser(user database.User)*User{
+	return &User{
+		ID: user.ID.String(),
+		Email: user.Email,
+		CreatedAt: user.CreatedAt.Time.String(),
+		UpdatedAt: user.UpdatedAt.Time.String(),
+		IsChirpyRed: user.IsChirpyRed,
+	}
+}
+
+func ParseChirp(chirp database.Chirp)*Chirp{
+	return &Chirp{
+		ID: chirp.ID.String(),
+		UserId: chirp.UserID.String(),
+		Body: chirp.Body,
+		CreatedAt: chirp.CreatedAt.Time.String(),
+		UpdatedAt: chirp.UpdatedAt.Time.String(),
+	}
 }
 
 
