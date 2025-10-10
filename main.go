@@ -4,19 +4,20 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"strings"
 	"sync/atomic"
 
+	"github.com/Horlarhyinka/chirpy/internal/auth"
+	"github.com/Horlarhyinka/chirpy/internal/config"
 	"github.com/Horlarhyinka/chirpy/internal/database"
 	"github.com/google/uuid"
 	"github.com/joho/godotenv"
 	_ "github.com/lib/pq"
 )
 
-type apiConfig struct {
+type ApiConfig struct {
 	FileserverHits atomic.Int32
 	Db *database.Queries
 	Platform string
@@ -37,12 +38,6 @@ type User struct{
 	ID string `json:"id"`
 }
 
-func (conf *apiConfig) middlewareMetricsInc(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conf.FileserverHits.Add(1)
-		next.ServeHTTP(w, r)
-	})
-}
 
 func ReadinessHandler(res http.ResponseWriter, req *http.Request) {
 	res.Header().Add("Content-Type", "text/plain; charset=utf-8")
@@ -55,7 +50,7 @@ func ReadinessHandler(res http.ResponseWriter, req *http.Request) {
 	res.Write(bodyData)
 }
 
-func GetHits(cfg *apiConfig) func(http.ResponseWriter, *http.Request) {
+func GetHits(cfg *config.ApiConfig) func(http.ResponseWriter, *http.Request) {
 	return func(res http.ResponseWriter, req *http.Request) {
 		fileContent, err := os.ReadFile("./admin/metrics.html"); if err != nil{
 		res.Header().Add("Content-Type", "text/plain")
@@ -69,7 +64,7 @@ func GetHits(cfg *apiConfig) func(http.ResponseWriter, *http.Request) {
 	}
 }
 
-func HandleGetChirps(cfg *apiConfig) func(http.ResponseWriter, *http.Request) {
+func HandleGetChirps(cfg *config.ApiConfig) func(http.ResponseWriter, *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request){
 		chirps, err := cfg.Db.GetAllChirps(r.Context()); if err != nil {
 			if err == sql.ErrNoRows{
@@ -93,7 +88,7 @@ func HandleGetChirps(cfg *apiConfig) func(http.ResponseWriter, *http.Request) {
 	}
 }
 
-func HandleGetChirp(cfg *apiConfig) func(http.ResponseWriter, *http.Request) {
+func HandleGetChirp(cfg *config.ApiConfig) func(http.ResponseWriter, *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
 		chirpId, err := uuid.Parse(r.PathValue("chirpID")); if err != nil {
 			respondWithError(w, 400, "Invalid chirp ID")
@@ -118,26 +113,6 @@ func HandleGetChirp(cfg *apiConfig) func(http.ResponseWriter, *http.Request) {
 	}
 }
 
-func ResetUsers(cfg *apiConfig) func(http.ResponseWriter, *http.Request) {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if cfg.Platform != "dev"{
-			respondWithError(w, 403, "Forbidden")
-			return
-		}
-		_, err := cfg.Db.CleareUsers(r.Context()); if err !=nil{
-			fmt.Println("Error clearing users:",err)
-			respondWithError(w, 500, "Internal Server error")
-			return
-		}
-		resData := struct{
-			Message string `json:"message"`
-		}{
-			Message: "Users deleted successfully",
-		}
-		respondWithJSON(w, 200, resData)
-		
-	}
-}
 
 func respondWithError(w http.ResponseWriter, code int, msg string){
 	w.WriteHeader(code)
@@ -210,49 +185,11 @@ func CleanChirp(chirp string) string{
 	return chirp
 }
 
-func HandleCreateUser(s *apiConfig)func (http.ResponseWriter, *http.Request){
-	return func (w http.ResponseWriter, r *http.Request){
-		reqBody := struct{
-			Email string `json:"email"`
-		}{}
-		defer r.Body.Close()
-		reqData, err := io.ReadAll(r.Body); if err != nil {
-			respondWithError(w, 500, "Internal server error")
-			return
-		}
-		err = json.Unmarshal(reqData, &reqBody); if err != nil {
-			respondWithError(w, 500, "Internal server error")
-			return
-		}
-		_, err = s.Db.GetUserByEmail(r.Context(), reqBody.Email); if err == nil || err != sql.ErrNoRows{
-			respondWithError(w, 400, "Email is taken")
-			return
-		}
-		NewUserParam := database.CreateUserParams{
-			Email: reqBody.Email,
-			ID: uuid.New(),
-		}
 
-		user, err := s.Db.CreateUser(r.Context(), NewUserParam); if err != nil {
-			respondWithError(w, 500, "Failed to create user")
-			return
-		}
-		resParam := User{
-			Email: user.Email,
-			CreatedAt: user.CreatedAt.Time.String(),
-			UpdatedAt: user.UpdatedAt.Time.String(),
-			ID: user.ID.String(),
-		}
-		respondWithJSON(w, 201, resParam)
-		
-	}
-}
-
-func HandleCreateChirp(cfg *apiConfig)func (http.ResponseWriter, *http.Request){
+func HandleCreateChirp(cfg *config.ApiConfig)func (http.ResponseWriter, *http.Request){
 	return func (w http.ResponseWriter, r *http.Request){
 		reqParams := struct{
 			Body string `json:"body"`
-			UserId string `json:"user_id"`
 		}{}
 		defer r.Body.Close()
 		decoder := json.NewDecoder(r.Body)
@@ -269,19 +206,20 @@ func HandleCreateChirp(cfg *apiConfig)func (http.ResponseWriter, *http.Request){
 			return
 		}
 		reqParams.Body = CleanChirp(reqParams.Body)
-		userUUID, err := uuid.Parse(reqParams.UserId)
-		if err != nil {
-			respondWithError(w, 400, "Invalid user_id format")
+		targetUser, err := cfg.GetUserFromRequestCtx(r); if err != nil {
+			fmt.Println(err)
+			respondWithError(w, 400, "User not found")
 			return
 		}
-		targetUser, err := cfg.Db.GetUserById(r.Context(), userUUID); if err != nil {
-			respondWithError(w, 400, "User not found")
+		userUUID, err := uuid.Parse((*targetUser).ID)
+		if err != nil {
+			respondWithError(w, 500, "Internal server error")
 			return
 		}
 		createChirpParam := database.CreateChirpParams{
 			ID: uuid.New(),
 			Body: reqParams.Body,
-			UserID: targetUser.ID,
+			UserID: userUUID,
 		}
 		newChirp, err := cfg.Db.CreateChirp(r.Context(), createChirpParam); if err != nil {
 			respondWithError(w, 500, "internal server error")
@@ -310,20 +248,24 @@ func main() {
 	dbQueries := database.New(db)
 	
 	mux := http.NewServeMux()
-	apiConfig := apiConfig{
+	apiConfig := config.ApiConfig{
 		Db: dbQueries,
 		Platform: os.Getenv("PLATFORM"),
+		AuthContextKey: config.ContextKey("User"),
 	}
 	mux.Handle("GET /api/chirps/{chirpID}", http.HandlerFunc(HandleGetChirp(&apiConfig)))
-	mux.Handle("POST /api/chirps", http.HandlerFunc(HandleCreateChirp(&apiConfig)))
+	mux.Handle("POST /api/chirps", apiConfig.AuthenticateMiddleware(http.HandlerFunc(HandleCreateChirp(&apiConfig))))
 	mux.Handle("GET /api/chirps", http.HandlerFunc(HandleGetChirps(&apiConfig)))
-	mux.Handle("POST /api/users", http.HandlerFunc(HandleCreateUser(&apiConfig)))
+	mux.Handle("POST /api/users", http.HandlerFunc(auth.HandleCreateUser(&apiConfig)))
+	mux.Handle("POST /api/login", http.HandlerFunc(auth.HandleUserLogin(&apiConfig)))
+	mux.Handle("POST /api/refresh", http.HandlerFunc(auth.HandleRefreshToken(&apiConfig)))
+	mux.Handle("POST /api/revoke", http.HandlerFunc(auth.HandleRevokeToken(&apiConfig)))
 	mux.Handle("GET /api/healthz", http.HandlerFunc(ReadinessHandler))
 	mux.Handle("GET /admin/metrics", http.HandlerFunc(GetHits(&apiConfig)))
-	mux.Handle("POST /admin/reset", http.HandlerFunc(ResetUsers(&apiConfig)))
+	mux.Handle("POST /admin/reset", http.HandlerFunc(auth.ResetUsers(&apiConfig)))
 	mux.Handle("POST /api/validate_chirp", http.HandlerFunc(ValidateChirpHandle))
 	mux.Handle("/assets/", http.StripPrefix("/assets", http.FileServer(http.Dir("./assets"))))
-	mux.Handle("/app/", http.StripPrefix("/app", apiConfig.middlewareMetricsInc(http.FileServer(http.Dir(".")))))
+	mux.Handle("/app/", http.StripPrefix("/app", apiConfig.MiddlewareMetricsInc(http.FileServer(http.Dir(".")))))
 	server := http.Server{
 		Handler: mux,
 		Addr:    ":8080",
